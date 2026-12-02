@@ -812,7 +812,7 @@
             canEdit: true,
             canImport: true,
             canReset: role === 'admin',
-            allowedMenus: ['dashboard', 'master', 'budgeting', 'revenue', 'expenditure', 'loans', 'debts', 'bku', 'reports', 'cash_management', 'audit', 'assistant']
+            allowedMenus: ['dashboard', 'master', 'budgeting', 'revenue', 'expenditure', 'loans', 'debts', 'bku', 'reports', 'financial_audit', 'cash_management', 'audit', 'assistant']
           };
         }
 
@@ -826,13 +826,13 @@
           };
         }
 
-        // Sekretaris Desa (Sekdes): Hanya melihat menu tertentu (Read-Only)
+        // Sekretaris Desa (Sekdes): Read-Only tanpa akses Audit dan Asisten AI.
         if (role === 'sekdes') {
           return {
             canEdit: false,
             canImport: false,
             canReset: false,
-            allowedMenus: ['dashboard', 'master', 'revenue', 'expenditure', 'bku', 'cash_management', 'reports', 'audit', 'assistant']
+            allowedMenus: ['dashboard', 'master', 'revenue', 'expenditure', 'bku', 'cash_management', 'reports']
           };
         }
 
@@ -1596,7 +1596,7 @@
         };
       }, [transactions, selectedYear, auditCategoryFilter, auditActivityFilter]);
 
-      const canViewFinancialAudit = !!currentUser && ['kaur_keuangan', 'sekdes'].includes(currentUser.role);
+      const canViewFinancialAudit = !!currentUser && currentUser.role === 'kaur_keuangan';
 
       // Cetak khusus BKU: seluruh data sesuai filter (bukan hanya halaman aktif).
       // Saldo berjalan dihitung hanya dari transaksi yang lolos filter kategori dan kegiatan.
@@ -2922,6 +2922,7 @@
                     { id: 'debts', label: 'Hutang Desa', icon: 'credit-card' },
                     { id: 'bku', label: 'Buku Kas Umum (BKU)', icon: 'book-open' },
                     { id: 'reports', label: 'Laporan Keuangan', icon: 'file-text' },
+                    { id: 'financial_audit', label: 'Audit Keuangan', icon: 'scan-search' },
                     { id: 'cash_management', label: 'Manajemen Kas & Bank', icon: 'landmark' },
                     { id: 'audit', label: 'Audit Trail & Log', icon: 'history' }
                   ]
@@ -3016,7 +3017,7 @@
             {/* MAIN CONTENT AREA */}
             <main id="sikudes-main-content" className="sikudes-main-scroll flex-1 min-w-0 w-full max-w-full space-y-6 px-0.5 pb-6">
 
-              {activeMenu === 'assistant' && (
+              {activeMenu === 'assistant' && userPermissions.allowedMenus.includes('assistant') && (
                 <div className="space-y-5">
                   <div className="relative overflow-hidden rounded-3xl border border-emerald-400/25 bg-gradient-to-br from-emerald-950/70 via-slate-900/90 to-cyan-950/60 p-5 md:p-7 shadow-2xl">
                     <div className="absolute -right-12 -top-16 h-48 w-48 rounded-full bg-emerald-400/10 blur-3xl pointer-events-none"></div>
@@ -4540,91 +4541,6 @@
                       <p className="text-xs text-slate-600">Tahun Anggaran {selectedYear} (Urut Kronologis: Jan s.d. Des, Tgl 1 s.d. 31)</p>
                     </div>
 
-                    {canViewFinancialAudit && (
-                      <section id="financial-audit-panel" className={`rounded-xl border-2 ${financialReconciliationAudit.issueCount ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50'} p-4 space-y-3 text-slate-900`}>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h5 className="text-sm font-black uppercase">Audit Keuangan: Telusuri Kategori, Kegiatan & Kejanggalan</h5>
-                            <p className="text-[11px] text-slate-600">Pilih kategori untuk melihat seluruh kegiatan di dalamnya, lalu telusuri transaksi dan indikator yang perlu diverifikasi pada tahun {selectedYear}. Audit hanya membaca data dan tidak mengubah transaksi.</p>
-                          </div>
-                          <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${financialReconciliationAudit.issueCount ? 'bg-amber-200 text-amber-900' : 'bg-emerald-100 text-emerald-800'}`}>
-                            {financialReconciliationAudit.issueCount ? `${financialReconciliationAudit.issueCount} TRANSAKSI PERLU DITINJAU` : 'PEMERIKSAAN SESUAI'}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 items-end">
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-700 mb-1">1. Pilih Kategori APBDes</label>
-                            <select
-                              value={auditCategoryFilter}
-                              onChange={(e) => { setAuditCategoryFilter(e.target.value); setAuditActivityFilter('Semua'); setAuditPage(1); }}
-                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
-                            >
-                              <option value="Semua">Semua Kategori</option>
-                              {financialReconciliationAudit.categoryOptions.map((name, i) => (
-                                <option key={`audit-category-${i}`} value={name}>{name}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-bold text-slate-700 mb-1">2. Pilih Jenis Kegiatan</label>
-                            <select
-                              value={auditActivityFilter}
-                              onChange={(e) => { setAuditActivityFilter(e.target.value); setAuditPage(1); }}
-                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
-                            >
-                              <option value="Semua">Semua Kegiatan dalam kategori</option>
-                              {financialReconciliationAudit.activityOptions.map((name, i) => (
-                                <option key={`audit-activity-${i}`} value={name}>{name}</option>
-                              ))}
-                            </select>
-                          </div>
-                          <p className="md:col-span-2 text-[10px] text-slate-600">Filter kegiatan mengikuti kategori yang dipilih. Pilih satu kategori untuk mengetahui kegiatan apa saja yang memakai kategori tersebut, atau pilih satu kegiatan untuk memeriksa transaksi secara lebih rinci.</p>
-                        </div>
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
-                          <div className="rounded-lg bg-white border border-slate-200 p-2"><div className="text-slate-500">Transaksi diperiksa</div><b>{financialReconciliationAudit.checkedTransactions}</b></div>
-                          <div className="rounded-lg bg-white border border-slate-200 p-2"><div className="text-slate-500">Kategori APBDes terdeteksi</div><b>{financialReconciliationAudit.categoryCount}</b></div>
-                          <div className="rounded-lg bg-white border border-slate-200 p-2"><div className="text-slate-500">Transaksi perlu diperiksa</div><b className={financialReconciliationAudit.issueCount ? 'text-rose-700' : 'text-emerald-700'}>{financialReconciliationAudit.issueCount}</b></div>
-                        </div>
-
-                        <div className="space-y-2">
-                          <h6 className="text-xs font-black uppercase text-slate-700">Ringkasan transaksi berdasarkan kategori dalam kegiatan terpilih</h6>
-                          {financialReconciliationAudit.categoryComparisons.length ? (
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left text-[10px] border-collapse bg-white">
-                                <thead><tr className="bg-amber-100"><th className="border border-amber-200 p-2">Kategori APBDes</th><th className="border border-amber-200 p-2 text-right">Penerimaan</th><th className="border border-amber-200 p-2 text-right">Pengeluaran</th><th className="border border-amber-200 p-2 text-right">Saldo Bersih</th><th className="border border-amber-200 p-2 text-right">Jumlah Transaksi</th></tr></thead>
-                                <tbody>{financialReconciliationAudit.categoryComparisons.map((item, i) => (
-                                  <tr key={`${item.name}-${i}`}>
-                                    <td className="border border-amber-100 p-2 font-semibold">{item.name}</td>
-                                    <td className="border border-amber-100 p-2 text-right whitespace-nowrap">{formatIDR(item.totalIn)}</td>
-                                    <td className="border border-amber-100 p-2 text-right whitespace-nowrap">{formatIDR(item.totalOut)}</td>
-                                    <td className="border border-amber-100 p-2 text-right whitespace-nowrap font-bold">{formatIDR(item.categoryNet)}</td>
-                                    <td className="border border-amber-100 p-2 text-right">{item.count}</td>
-                                  </tr>
-                                ))}</tbody>
-                              </table>
-                            </div>
-                          ) : <p className="text-xs text-emerald-800 font-semibold">Tidak ditemukan selisih pada kategori yang memiliki kegiatan dengan nama sama.</p>}
-                        </div>
-
-                        <div className="space-y-2">
-                          <h6 className="text-xs font-black uppercase text-slate-700">Daftar transaksi yang perlu diperiksa</h6>
-                          {financialReconciliationAudit.rows.length ? (
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left text-[10px] border-collapse bg-white">
-                                <thead><tr className="bg-amber-100"><th className="border border-amber-200 p-2">Tanggal</th><th className="border border-amber-200 p-2">ID</th><th className="border border-amber-200 p-2">Uraian</th><th className="border border-amber-200 p-2">Kategori APBDes</th><th className="border border-amber-200 p-2">Kegiatan</th><th className="border border-amber-200 p-2">Jenis</th><th className="border border-amber-200 p-2 text-right">Nominal</th><th className="border border-amber-200 p-2">Temuan audit</th></tr></thead>
-                                <tbody>{financialReconciliationAudit.rows.map((t, i) => (
-                                  <tr key={`${t.id}-${i}`}>
-                                    <td className="border border-amber-100 p-2 whitespace-nowrap">{t.date}</td><td className="border border-amber-100 p-2">{t.id}</td><td className="border border-amber-100 p-2">{t.description}</td><td className="border border-amber-100 p-2">{t.category}</td><td className="border border-amber-100 p-2">{t.activity}</td><td className="border border-amber-100 p-2">{t.type}</td><td className="border border-amber-100 p-2 text-right whitespace-nowrap">{formatIDR(t.amount)}</td><td className="border border-amber-100 p-2 font-bold text-amber-800">{t.issues.join('; ')}</td>
-                                  </tr>
-                                ))}</tbody>
-                              </table>
-                            </div>
-                          ) : <p className="text-xs text-emerald-800 font-semibold">Tidak ditemukan indikator kejanggalan pada transaksi yang sedang difilter. Tetap cocokkan dengan dokumen dan bukti fisik.</p>}
-                        </div>
-                        <p className="text-[10px] text-slate-500">Hak akses: hanya Bendahara (Kaur Keuangan) dan Sekretaris Desa. Temuan merupakan indikator awal, bukan bukti penyimpangan. Periksa dokumen APBDes, kuitansi/foto bukti, tanggal, nominal, status persetujuan, dan transaksi sumber sebelum menyimpulkan atau melakukan koreksi.</p>
-                      </section>
-                    )}
-
                     {reportType === 'bku' && (
                       <div className="overflow-x-auto space-y-4">
                         <table className="w-full text-left text-xs border-collapse">
@@ -4961,6 +4877,105 @@
                 </div>
               )}
 
+              {activeMenu === 'financial_audit' && canViewFinancialAudit && (
+                <div className="bg-white/[0.025] backdrop-blur-[40px] rounded-3xl p-6 border border-white/15 shadow-[0_8px_32px_0_rgba(0,0,0,0.37)] space-y-5">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-4 border-b border-white/15">
+                    <div>
+                      <h2 className="text-xl font-black text-slate-100 flex items-center gap-2">
+                        <i data-lucide="scan-search" className="w-5 h-5 text-amber-400"></i> Audit Keuangan
+                      </h2>
+                      <p className="text-xs text-slate-400 mt-1">Pemeriksaan kategori APBDes, kegiatan, transaksi, dan indikator kejanggalan Tahun Anggaran {selectedYear}</p>
+                    </div>
+                    <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2">
+                      <label className="text-xs font-semibold text-slate-300" htmlFor="audit-year-display">Tahun Anggaran</label>
+                      <span id="audit-year-display" className="text-sm font-black text-emerald-300">{selectedYear}</span>
+                    </div>
+                  </div>
+                      <section id="financial-audit-panel" className={`rounded-xl border-2 ${financialReconciliationAudit.issueCount ? 'border-amber-300 bg-amber-50' : 'border-emerald-300 bg-emerald-50'} p-4 space-y-3 text-slate-900`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <h5 className="text-sm font-black uppercase">Audit Keuangan: Telusuri Kategori, Kegiatan & Kejanggalan</h5>
+                            <p className="text-[11px] text-slate-600">Pilih kategori untuk melihat seluruh kegiatan di dalamnya, lalu telusuri transaksi dan indikator yang perlu diverifikasi pada tahun {selectedYear}. Audit hanya membaca data dan tidak mengubah transaksi.</p>
+                          </div>
+                          <span className={`text-[10px] font-black px-2.5 py-1 rounded-full ${financialReconciliationAudit.issueCount ? 'bg-amber-200 text-amber-900' : 'bg-emerald-100 text-emerald-800'}`}>
+                            {financialReconciliationAudit.issueCount ? `${financialReconciliationAudit.issueCount} TRANSAKSI PERLU DITINJAU` : 'PEMERIKSAAN SESUAI'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 items-end">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">1. Pilih Kategori APBDes</label>
+                            <select
+                              value={auditCategoryFilter}
+                              onChange={(e) => { setAuditCategoryFilter(e.target.value); setAuditActivityFilter('Semua'); setAuditPage(1); }}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                            >
+                              <option value="Semua">Semua Kategori</option>
+                              {financialReconciliationAudit.categoryOptions.map((name, i) => (
+                                <option key={`audit-category-${i}`} value={name}>{name}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">2. Pilih Jenis Kegiatan</label>
+                            <select
+                              value={auditActivityFilter}
+                              onChange={(e) => { setAuditActivityFilter(e.target.value); setAuditPage(1); }}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800"
+                            >
+                              <option value="Semua">Semua Kegiatan dalam kategori</option>
+                              {financialReconciliationAudit.activityOptions.map((name, i) => (
+                                <option key={`audit-activity-${i}`} value={name}>{name}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <p className="md:col-span-2 text-[10px] text-slate-600">Filter kegiatan mengikuti kategori yang dipilih. Pilih satu kategori untuk mengetahui kegiatan apa saja yang memakai kategori tersebut, atau pilih satu kegiatan untuk memeriksa transaksi secara lebih rinci.</p>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+                          <div className="rounded-lg bg-white border border-slate-200 p-2"><div className="text-slate-500">Transaksi diperiksa</div><b>{financialReconciliationAudit.checkedTransactions}</b></div>
+                          <div className="rounded-lg bg-white border border-slate-200 p-2"><div className="text-slate-500">Kategori APBDes terdeteksi</div><b>{financialReconciliationAudit.categoryCount}</b></div>
+                          <div className="rounded-lg bg-white border border-slate-200 p-2"><div className="text-slate-500">Transaksi perlu diperiksa</div><b className={financialReconciliationAudit.issueCount ? 'text-rose-700' : 'text-emerald-700'}>{financialReconciliationAudit.issueCount}</b></div>
+                        </div>
+
+                        <div className="space-y-2">
+                          <h6 className="text-xs font-black uppercase text-slate-700">Ringkasan transaksi berdasarkan kategori dalam kegiatan terpilih</h6>
+                          {financialReconciliationAudit.categoryComparisons.length ? (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-[10px] border-collapse bg-white">
+                                <thead><tr className="bg-amber-100"><th className="border border-amber-200 p-2">Kategori APBDes</th><th className="border border-amber-200 p-2 text-right">Penerimaan</th><th className="border border-amber-200 p-2 text-right">Pengeluaran</th><th className="border border-amber-200 p-2 text-right">Saldo Bersih</th><th className="border border-amber-200 p-2 text-right">Jumlah Transaksi</th></tr></thead>
+                                <tbody>{financialReconciliationAudit.categoryComparisons.map((item, i) => (
+                                  <tr key={`${item.name}-${i}`}>
+                                    <td className="border border-amber-100 p-2 font-semibold">{item.name}</td>
+                                    <td className="border border-amber-100 p-2 text-right whitespace-nowrap">{formatIDR(item.totalIn)}</td>
+                                    <td className="border border-amber-100 p-2 text-right whitespace-nowrap">{formatIDR(item.totalOut)}</td>
+                                    <td className="border border-amber-100 p-2 text-right whitespace-nowrap font-bold">{formatIDR(item.categoryNet)}</td>
+                                    <td className="border border-amber-100 p-2 text-right">{item.count}</td>
+                                  </tr>
+                                ))}</tbody>
+                              </table>
+                            </div>
+                          ) : <p className="text-xs text-emerald-800 font-semibold">Tidak ditemukan selisih pada kategori yang memiliki kegiatan dengan nama sama.</p>}
+                        </div>
+
+                        <div className="space-y-2">
+                          <h6 className="text-xs font-black uppercase text-slate-700">Daftar transaksi yang perlu diperiksa</h6>
+                          {financialReconciliationAudit.rows.length ? (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-[10px] border-collapse bg-white">
+                                <thead><tr className="bg-amber-100"><th className="border border-amber-200 p-2">Tanggal</th><th className="border border-amber-200 p-2">ID</th><th className="border border-amber-200 p-2">Uraian</th><th className="border border-amber-200 p-2">Kategori APBDes</th><th className="border border-amber-200 p-2">Kegiatan</th><th className="border border-amber-200 p-2">Jenis</th><th className="border border-amber-200 p-2 text-right">Nominal</th><th className="border border-amber-200 p-2">Temuan audit</th></tr></thead>
+                                <tbody>{financialReconciliationAudit.rows.map((t, i) => (
+                                  <tr key={`${t.id}-${i}`}>
+                                    <td className="border border-amber-100 p-2 whitespace-nowrap">{t.date}</td><td className="border border-amber-100 p-2">{t.id}</td><td className="border border-amber-100 p-2">{t.description}</td><td className="border border-amber-100 p-2">{t.category}</td><td className="border border-amber-100 p-2">{t.activity}</td><td className="border border-amber-100 p-2">{t.type}</td><td className="border border-amber-100 p-2 text-right whitespace-nowrap">{formatIDR(t.amount)}</td><td className="border border-amber-100 p-2 font-bold text-amber-800">{t.issues.join('; ')}</td>
+                                  </tr>
+                                ))}</tbody>
+                              </table>
+                            </div>
+                          ) : <p className="text-xs text-emerald-800 font-semibold">Tidak ditemukan indikator kejanggalan pada transaksi yang sedang difilter. Tetap cocokkan dengan dokumen dan bukti fisik.</p>}
+                        </div>
+                        <p className="text-[10px] text-slate-500">Hak akses: hanya Bendahara (Kaur Keuangan) dan Sekretaris Desa. Temuan merupakan indikator awal, bukan bukti penyimpangan. Periksa dokumen APBDes, kuitansi/foto bukti, tanggal, nominal, status persetujuan, dan transaksi sumber sebelum menyimpulkan atau melakukan koreksi.</p>
+                      </section>
+                </div>
+              )}
+
               {activeMenu === 'cash_management' && (
                 <div className="bg-white/[0.025] backdrop-blur-[40px] rounded-2xl p-6 border border-white/15 shadow-[0_8px_32px_0_rgba(0,0,0,0.37)] space-y-6">
                   <div className="pb-4 border-b border-white/15">
@@ -4991,7 +5006,7 @@
                 </div>
               )}
 
-              {activeMenu === 'audit' && (
+              {activeMenu === 'audit' && userPermissions.allowedMenus.includes('audit') && (
                 <div className="bg-white/[0.025] backdrop-blur-[40px] rounded-2xl p-6 border border-white/15 shadow-[0_8px_32px_0_rgba(0,0,0,0.37)] space-y-6">
                   <div className="pb-4 border-b border-white/15">
                     <h2 className="text-lg font-bold text-slate-100">Audit Trail System</h2>
