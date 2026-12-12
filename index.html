@@ -923,10 +923,56 @@
         }, 0);
       };
 
-      // Satu sumber data untuk seluruh laporan: tahun terpilih, status valid, dan jenis transaksi dikenal.
+      // Transaksi PAD 01-03-2026 dengan uraian ini adalah saldo kas bawaan
+      // Tahun 2025, bukan penerimaan baru. Pisahkan dari mutasi agar tidak dihitung ganda.
+      const isOpeningBalanceTransaction = (t) => {
+        const description = String(t.description || '').trim().toLocaleLowerCase('id-ID');
+        const category = String(t.category || '').trim().toLocaleLowerCase('id-ID');
+        const rawDate = String(t.date || '').trim();
+        const isOpeningDate = rawDate === '2026-03-01' || rawDate === '01/03/2026' || rawDate === '01-03-2026';
+        return isOpeningDate
+          && category.includes('pendapatan asli desa')
+          && description.includes('saldo kas desa tahun 2025');
+      };
+
+      // Saldo bawaan dikecualikan dari penerimaan, pengeluaran, dan daftar transaksi biasa.
+      // Satu sumber data laporan: transaksi valid pada tahun terpilih, tanpa baris saldo bawaan.
       const reportTransactions = useMemo(() => {
-        return transactions.filter(t => isReportEligibleTransaction(t, selectedYear));
+        return transactions.filter(t =>
+          isReportEligibleTransaction(t, selectedYear) && !isOpeningBalanceTransaction(t)
+        );
       }, [transactions, selectedYear]);
+
+      // Saldo awal berasal dari catatan saldo kas bawaan yang benar-benar dicatat,
+      // ditambah mutasi tahun-tahun sebelumnya. Tidak direkonsiliasi ke saldo rekening.
+      const cashReconciliation = useMemo(() => {
+        const openingEntries = transactions.filter(t => {
+          const year = getTransactionYear(t.date);
+          return isOpeningBalanceTransaction(t) && year && Number(year) <= Number(selectedYear)
+            && isReportEligibleTransaction(t, year);
+        });
+        const recordedOpeningBalance = openingEntries.reduce((sum, t) => sum + getSafeAmount(t.amount), 0);
+        const priorYearMovement = transactions.filter(t => {
+          const year = getTransactionYear(t.date);
+          return year && Number(year) < Number(selectedYear)
+            && isReportEligibleTransaction(t, year) && !isOpeningBalanceTransaction(t);
+        }).reduce((sum, t) => {
+          const amount = getSafeAmount(t.amount);
+          const direction = getTransactionDirection(t.type);
+          return sum + (direction === 'in' ? amount : direction === 'out' ? -amount : 0);
+        }, 0);
+        const openingBalance = recordedOpeningBalance + priorYearMovement;
+        const selectedYearMovement = reportTransactions.reduce((sum, t) => {
+          const amount = getSafeAmount(t.amount);
+          const direction = getTransactionDirection(t.type);
+          return sum + (direction === 'in' ? amount : direction === 'out' ? -amount : 0);
+        }, 0);
+        return {
+          openingBalance,
+          selectedYearMovement,
+          closingBalance: openingBalance + selectedYearMovement
+        };
+      }, [transactions, selectedYear, reportTransactions]);
 
 
       // Cetak hasil Asisten AI secara mandiri. Dialog browser menyediakan opsi "Save as PDF".
@@ -1390,12 +1436,12 @@
           .reduce((acc, curr) => acc + getSafeAmount(curr.amount), 0);
         
         // PERUBAHAN DI SINI: Total Kas Aktif menjumlahkan saldo dari seluruh akun (Kas Tunai + Bank Jatim + Bank BRI, dll)
-        const totalCashBalance = accounts.reduce((acc, curr) => acc + Number(curr.balance || 0), 0);
+        const totalCashBalance = cashReconciliation.closingBalance;
         
         const absorptionRate = totalBudgetExpenditure > 0 ? ((approvedExpenditure / totalBudgetExpenditure) * 100).toFixed(1) : '0';
 
         return { totalBudgetRevenue, totalBudgetExpenditure, approvedRevenue, approvedExpenditure, totalCashBalance, absorptionRate };
-      }, [budgetItems, reportTransactions, accounts]); // Ringkasan mengikuti tahun anggaran terpilih
+      }, [budgetItems, reportTransactions, cashReconciliation]); // Ringkasan mengikuti saldo pembukuan tahun anggaran terpilih
 
       const recentTransactions = useMemo(() => {
         return [...transactions].reverse().slice(0, 5);
@@ -1611,25 +1657,27 @@
           '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
         }[ch]));
         const money = (value) => formatIDR(Number(value || 0));
-        // Terapkan seluruh filter terlebih dahulu. Saldo dimulai dari nol pada
-        // transaksi pertama yang benar-benar tampil sesuai filter BKU.
+        // Saldo awal berasal dari transaksi saldo bawaan yang ditandai khusus;
+        // saldo akhir mengikuti saldo awal ditambah seluruh mutasi buku.
         const sorted = sortTransactionsChronologically(reportTransactions || []);
-        const selectedRows = sorted.filter(t => {
-          const matchCategory = bkuCategoryFilter === 'Semua' || t.category === bkuCategoryFilter;
-          const activityName = t.activity && t.activity !== '-' ? t.activity : (t.category || 'Lainnya');
-          const matchActivity = bkuActivityFilter === 'Semua' || activityName === bkuActivityFilter;
-          return matchCategory && matchActivity;
-        });
-        let runningBalance = 0;
-        const filteredRows = selectedRows.map(t => {
+        let runningBalance = cashReconciliation.openingBalance;
+        // Hitung saldo berjalan pada seluruh buku dahulu, baru terapkan filter tampilan.
+        const allRowsWithBalance = sorted.map(t => {
           const direction = getTransactionDirection(t.type);
           const amount = getSafeAmount(t.amount);
           runningBalance += direction === 'in' ? amount : (direction === 'out' ? -amount : 0);
           return { ...t, direction, amount, currentBalance: runningBalance };
         });
+        const filteredRows = allRowsWithBalance.filter(t => {
+          const matchCategory = bkuCategoryFilter === 'Semua' || t.category === bkuCategoryFilter;
+          const activityName = t.activity && t.activity !== '-' ? t.activity : (t.category || 'Lainnya');
+          const matchActivity = bkuActivityFilter === 'Semua' || activityName === bkuActivityFilter;
+          return matchCategory && matchActivity;
+        });
         const totalIn = filteredRows.reduce((sum, t) => sum + (t.direction === 'in' ? t.amount : 0), 0);
         const totalOut = filteredRows.reduce((sum, t) => sum + (t.direction === 'out' ? t.amount : 0), 0);
-        const rowsHtml = filteredRows.map((t, index) => `
+        const openingRowHtml = `<tr><td colspan="5"><b>SALDO AWAL / SALDO BAWAAN</b></td><td class="num">-</td><td class="num">-</td><td class="num balance">${money(cashReconciliation.openingBalance)}</td></tr>`;
+        const rowsHtml = openingRowHtml + filteredRows.map((t, index) => `
           <tr>
             <td class="center">${index + 1}</td>
             <td class="nowrap">${esc(t.date || '-')}</td>
@@ -1667,7 +1715,7 @@
           <header class="kop"><div class="line">PEMERINTAH KABUPATEN ${esc(regency)}</div><div class="line">${esc(district)}</div><h1>PEMERINTAH ${esc(villageName)}</h1><div class="subtitle">BUKU KAS UMUM (BKU) DESA</div></header>
           <h2>LAPORAN BUKU KAS UMUM</h2><div class="sub">Tahun Anggaran ${esc(selectedYear)} · Urut kronologis Januari s.d. Desember, tanggal 1 s.d. 31</div>
           <div class="filters"><span><b>Filter Kategori:</b> ${esc(categoryLabel)}</span><span><b>Filter Kegiatan:</b> ${esc(activityLabel)}</span></div>
-          <div class="summary"><div><b>TOTAL PENERIMAAN (HASIL FILTER)</b><strong>${money(totalIn)}</strong></div><div><b>TOTAL PENGELUARAN (HASIL FILTER)</b><strong>${money(totalOut)}</strong></div><div><b>SELISIH PENERIMAAN - PENGELUARAN</b><strong>${money(totalIn-totalOut)}</strong></div><div><b>JUMLAH TRANSAKSI</b><strong>${filteredRows.length}</strong></div></div>
+          <div class="summary"><div><b>SALDO AWAL</b><strong>${money(cashReconciliation.openingBalance)}</strong></div><div><b>TOTAL PENERIMAAN (HASIL FILTER)</b><strong>${money(totalIn)}</strong></div><div><b>TOTAL PENGELUARAN (HASIL FILTER)</b><strong>${money(totalOut)}</strong></div><div><b>SALDO AKHIR KAS AKTIF</b><strong>${money(cashReconciliation.closingBalance)}</strong></div></div>
           <table><thead><tr><th style="width:3%">No</th><th style="width:8%">Tanggal</th><th style="width:13%">Kategori</th><th style="width:14%">Kegiatan Terkait</th><th style="width:27%">Uraian / Keterangan</th><th style="width:11%">Penerimaan</th><th style="width:11%">Pengeluaran</th><th style="width:13%">Saldo Berjalan</th></tr></thead>
           <tbody>${rowsHtml || '<tr><td colspan="8" style="text-align:center;padding:18px">Tidak ada transaksi sesuai filter.</td></tr>'}</tbody>
           </table>
@@ -1739,7 +1787,8 @@
 
         if (reportType === 'bku') {
           dataRows.push(['Tanggal', 'Kegiatan Terkait', 'Uraian / Keterangan', 'Penerimaan (Rp)', 'Pengeluaran (Rp)', 'Saldo (Rp)']);
-          let runningBal = 0;
+          dataRows.push(['', '', 'SALDO AWAL / SALDO BAWAAN', 0, 0, cashReconciliation.openingBalance]);
+          let runningBal = cashReconciliation.openingBalance;
           const sortedTrx = sortTransactionsChronologically(reportTransactions);
           
           sortedTrx.forEach(t => {
@@ -2481,6 +2530,25 @@
             };
 
             await set(ref(db, `transactions/${editingTrx.idKey}`), updatedTrxData);
+
+            // Sinkronkan saldo rekening saat transaksi diedit, termasuk jika rekening berubah.
+            const getAccountDelta = (type, amount) => {
+              const direction = getTransactionDirection(type);
+              const value = getSafeAmount(amount);
+              return direction === 'in' ? value : direction === 'out' ? -value : 0;
+            };
+            const oldAccountId = editingTrx.accountId || '101';
+            const newAccountId = formData.accountId || '101';
+            const oldDelta = getAccountDelta(editingTrx.type, editingTrx.amount);
+            const newDelta = getAccountDelta(trxType, grossAmount);
+            const updatedAccounts = accounts.map(acc => {
+              let balance = getSafeAmount(acc.balance);
+              if (acc.id === oldAccountId) balance -= oldDelta;
+              if (acc.id === newAccountId) balance += newDelta;
+              return { ...acc, balance };
+            });
+            await set(ref(db, 'accounts'), updatedAccounts);
+
             const auditRef = push(ref(db, 'auditLogs'));
             await set(auditRef, {
               timestamp: new Date().toLocaleString('id-ID'),
@@ -4329,20 +4397,21 @@
                       <tbody className="divide-y divide-white/10">
                         {(() => {
                           const allSorted = sortTransactionsChronologically(reportTransactions);
-                          // Filter kategori dan kegiatan diterapkan sebelum saldo dihitung.
-                          const selectedBku = allSorted.filter(t => {
-                            const matchCat = bkuCategoryFilter === 'Semua' || t.category === bkuCategoryFilter;
-                            const actName = t.activity && t.activity !== '-' ? t.activity : (t.category || 'Lainnya');
-                            const matchAct = bkuActivityFilter === 'Semua' || actName === bkuActivityFilter;
-                            return matchCat && matchAct;
-                          });
-                          let runningBalance = 0;
-                          const filteredBku = selectedBku.map(t => {
+                          // Saldo berjalan dihitung dari saldo bawaan dan seluruh mutasi buku.
+                          let runningBalance = cashReconciliation.openingBalance;
+                          // Saldo berjalan dihitung dari semua transaksi, walaupun tabel sedang difilter.
+                          const allBkuWithBalance = allSorted.map(t => {
                             const direction = getTransactionDirection(t.type);
                             const isInc = direction === 'in';
                             const amount = getSafeAmount(t.amount);
                             runningBalance += direction === 'in' ? amount : (direction === 'out' ? -amount : 0);
                             return { ...t, isInc, currentBalance: runningBalance };
+                          });
+                          const filteredBku = allBkuWithBalance.filter(t => {
+                            const matchCat = bkuCategoryFilter === 'Semua' || t.category === bkuCategoryFilter;
+                            const actName = t.activity && t.activity !== '-' ? t.activity : (t.category || 'Lainnya');
+                            const matchAct = bkuActivityFilter === 'Semua' || actName === bkuActivityFilter;
+                            return matchCat && matchAct;
                           });
 
                           const totalPages = Math.ceil(filteredBku.length / itemsPerPage) || 1;
@@ -4356,7 +4425,17 @@
                             );
                           }
 
-                          return paginatedData.map((t, idx) => (
+                          return <>
+                          {bkuPage === 1 && (
+                            <tr className="bg-emerald-950/30 border-b border-emerald-500/20">
+                              <td colSpan={4} className="p-2 sm:p-3 font-bold text-emerald-300">SALDO AWAL / SALDO BAWAAN</td>
+                              <td className="p-2 sm:p-3 text-right">-</td>
+                              <td className="p-2 sm:p-3 text-right">-</td>
+                              <td className="p-2 sm:p-3 text-right font-black text-emerald-300">{formatIDR(cashReconciliation.openingBalance)}</td>
+                              {userPermissions.canEdit && <td></td>}
+                            </tr>
+                          )}
+                          {paginatedData.map((t, idx) => (
                             <tr key={t.idKey || idx} className="hover:bg-white/[0.05] transition">
                               <td data-label="Tanggal" className="p-2 sm:p-3 text-slate-400 whitespace-nowrap">{t.date}</td>
                               <td data-label="Kategori" className="p-2 sm:p-3 font-bold text-slate-200 min-w-[110px]">{t.category}</td>
@@ -4376,7 +4455,8 @@
                                 </td>
                               )}
                             </tr>
-                          ));
+                          ))}
+                          </>;
                         })()}
                       </tbody>
                     </table>
@@ -4539,6 +4619,7 @@
                         {reportType === 'income-description' && 'LAPORAN PENDAPATAN BERDASARKAN KETERANGAN'}
                       </h4>
                       <p className="text-xs text-slate-600">Tahun Anggaran {selectedYear} (Urut Kronologis: Jan s.d. Des, Tgl 1 s.d. 31)</p>
+                      {reportType === 'bku' && <p className="text-[10px] text-emerald-800 font-semibold">Saldo awal berasal dari catatan saldo kas bawaan. Saldo akhir berdasarkan mutasi: {formatIDR(cashReconciliation.closingBalance)}.</p>}
                     </div>
 
                     {reportType === 'bku' && (
@@ -4557,7 +4638,7 @@
                           </thead>
                           <tbody>
                             {(() => {
-                              let runningBal = 0;
+                              let runningBal = cashReconciliation.openingBalance;
                               const sortedTrx = sortTransactionsChronologically(reportTransactions);
                               if (sortedTrx.length === 0) {
                                 return (
@@ -4566,7 +4647,17 @@
                                   </tr>
                                 );
                               }
-                              return sortedTrx.map((t, idx) => {
+                              return <>
+                                <tr className="bg-emerald-50 font-bold">
+                                  <td className="p-2.5 border border-slate-300">-</td>
+                                  <td className="p-2.5 border border-slate-300">-</td>
+                                  <td className="p-2.5 border border-slate-300">SALDO AWAL / SALDO BAWAAN</td>
+                                  <td className="p-2 border border-slate-300 text-center">-</td>
+                                  <td className="p-2.5 border border-slate-300 text-right">-</td>
+                                  <td className="p-2.5 border border-slate-300 text-right">-</td>
+                                  <td className="p-2.5 border border-slate-300 text-right">{formatIDR(cashReconciliation.openingBalance)}</td>
+                                </tr>
+                                {sortedTrx.map((t, idx) => {
                                 const isInc = getTransactionDirection(t.type) === 'in';
                                 const amt = getSafeAmount(t.amount);
                                 runningBal += isInc ? amt : -amt;
@@ -4581,7 +4672,8 @@
                                     <td className="p-2.5 border border-slate-300 text-right font-black text-slate-900">{formatIDR(runningBal)}</td>
                                   </tr>
                                 );
-                              });
+                              })}
+                              </>;
                             })()}
                           </tbody>
                         </table>
